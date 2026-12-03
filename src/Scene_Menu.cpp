@@ -24,48 +24,50 @@ void Scene_Menu::init() {
     m_game->window().setView(view);
 
     registerAction(sf::Keyboard::W, eActionNames::UP);
+    registerAction(sf::Keyboard::A, eActionNames::LEFT);
     registerAction(sf::Keyboard::S, eActionNames::DOWN);
-    registerAction(sf::Keyboard::D, eActionNames::PLAY);
+    registerAction(sf::Keyboard::D, eActionNames::RIGHT);
+    registerAction(sf::Keyboard::Up, eActionNames::UP);
+    registerAction(sf::Keyboard::Left, eActionNames::UP);
+    registerAction(sf::Keyboard::Down, eActionNames::DOWN);
+	registerAction(sf::Keyboard::Right, eActionNames::DOWN);
+    registerAction(sf::Keyboard::Space, eActionNames::PLAY);
+    registerAction(sf::Keyboard::Return, eActionNames::PLAY);
     registerAction(sf::Keyboard::M, eActionNames::MUTE);
     registerAction(sf::Keyboard::Escape, eActionNames::QUIT);
+
+    const sf::Font& font = m_game->assets().getFont("Mario");
+    float centerX = static_cast<float>(m_game->window().getSize().x) / 2.0f;
+    float windowHeight = static_cast<float>(m_game->window().getSize().y);
 
     m_titleMusic = m_game->assets().getSound("STitleTheme");
     m_titleMusic.play();
 
-    m_title = "Lunatics";
-    int titleSize = 30;
-
-    m_menuText.setString(m_title);
-    m_menuText.setFont(m_game->assets().getFont("Mario"));
-    m_menuText.setCharacterSize(titleSize);
+    m_menuText.setString("Jackpot Survivors");
+    m_menuText.setFont(font);
+    m_menuText.setCharacterSize(64);
     m_menuText.setFillColor(sf::Color::Black);
-    m_menuText.setPosition(
-            float(m_game->window().getSize().x) / 2.0f - float(titleSize * (m_title.length() + 1)) / 2.0f,
-            float(titleSize * 3)
-    );
+    sf::FloatRect titleBounds = m_menuText.getLocalBounds();
+    m_menuText.setOrigin(titleBounds.left + titleBounds.width / 2.0f,
+                        titleBounds.top + titleBounds.height / 2.0f);
+    m_menuText.setPosition(centerX, 150.0f);
 
-    m_menuStrings.emplace_back("LEVEL 1");
-    m_menuStrings.emplace_back("LEVEL 2");
-    m_menuStrings.emplace_back("LEVEL 3");
+    const sf::Vector2f buttonSize(300.0f, 56.0f);
+    const float startY = 320.0f;
+    const float spacingY = 80.0f;
 
-    for (int i = 0; i < m_menuStrings.size(); i++) {
-        sf::Text text(m_menuStrings[i], m_game->assets().getFont("Mario"), 26);
-        if (i != m_selectedMenuIndex) {
-            text.setFillColor(sf::Color::Black);
-        }
-        text.setPosition(
-                float(m_game->window().getSize().x) / 2.0f - float(26 * (m_menuStrings[i].length() + 1)) / 2.0f,
-                m_menuText.getGlobalBounds().top + 10.0f + 30.0f * float(i + 1)
-        );
-        m_menuItems.push_back(text);
-    }
-
-    m_levelPaths.emplace_back("config/level1.txt");
-    m_levelPaths.emplace_back("config/level2.txt");
-    m_levelPaths.emplace_back("config/level3.txt");
+    m_mainMenu.set(font, 26, { 300.0f, 56.0f }, { centerX, 360.0f }, 80.0f);
+    m_mainMenu.addButton("PLAY", [this]() {
+                        m_titleMusic.stop();
+                        std::string levelPath = "config/level1.txt";
+                        m_game->changeScene("PLAY",
+                        std::make_shared<Scene_Zelda>(m_game, levelPath));
+    });
+    m_mainMenu.addButton("QUIT", [this]() { onEnd(); });
 }
 
 void Scene_Menu::update() {
+    m_mainMenu.update();
     sRender();
 }
 
@@ -74,20 +76,13 @@ void Scene_Menu::onEnd() {
 }
 
 void Scene_Menu::sDoAction(const Action &action) {
+    if (m_mainMenu.handleAction(action, m_game->window(),
+        m_game->window().getView())) {
+        return;
+    }
+
     if (action.type() == eActionTypes::START) {
         switch (action.name()) {
-        case eActionNames::UP:
-            m_selectedMenuIndex = (m_selectedMenuIndex > 0)
-                                    ? m_selectedMenuIndex - 1
-                                    : m_menuStrings.size() - 1;
-            break;
-        case eActionNames::DOWN:
-            m_selectedMenuIndex = (m_selectedMenuIndex + 1) % m_menuStrings.size();
-            break;
-        case eActionNames::PLAY:
-            m_titleMusic.stop();
-            m_game->changeScene("PLAY", std::make_shared<Scene_Zelda>(m_game, m_levelPaths[m_selectedMenuIndex]));
-            break;
         case eActionNames::MUTE:
             if (m_titleMusic.getStatus() == sf::SoundSource::Playing) {
                 m_titleMusic.stop();
@@ -96,9 +91,11 @@ void Scene_Menu::sDoAction(const Action &action) {
                 m_titleMusic.play();
             }
             break;
+
         case eActionNames::QUIT:
             onEnd();
             break;
+
         default:
             break;
         }
@@ -113,26 +110,5 @@ void Scene_Menu::sRender() {
     m_game->window().draw(m_menuText);
 
     // draw menu items
-    for (int i = 0; i < m_menuStrings.size(); i++) {
-        if (i != m_selectedMenuIndex) {
-            m_menuItems[i].setFillColor(sf::Color::Black);
-        } else {
-            m_menuItems[i].setFillColor(sf::Color::White);
-        }
-
-        m_menuItems[i].setPosition(
-                float(m_game->window().getSize().x) / 2.0f - float(26 * (m_menuStrings[i].length() + 1)) / 2.0f,
-                m_menuText.getGlobalBounds().top + 10.0f + 30.0f * float(i + 1)
-        );
-        m_game->window().draw(m_menuItems[i]);
-    }
-
-    // draw help
-    sf::Text help("W:UP  S:DOWN  D:PLAY  M:MUTE  ESC:BACK/QUIT", m_game->assets().getFont("Mario"), 26);
-    help.setFillColor(sf::Color::Black);
-    help.setPosition(
-            float(m_game->window().getSize().x) / 2.0f - float(26 * (help.getString().getSize() + 1)) / 2.0f,
-            float(m_game->window().getSize().y) - 30.0f * 2.0f
-    );
-    m_game->window().draw(help);
+    m_mainMenu.draw(m_game->window());
 }

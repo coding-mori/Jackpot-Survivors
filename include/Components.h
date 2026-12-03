@@ -169,4 +169,16 @@ public:
       : name(name), room(room), positions(positions) {}
 };
 
+class CExperience : public Component {
+public:
+    int xp = 0;
+    int level = 1;
+
+    CExperience() = default;
+    explicit CExperience(int xpGiven) : xp(xpGiven), level(1) {}
+    CExperience(int currentXp, int currentLevel)
+        : xp(currentXp), level(currentLevel) {
+    }
+};
+
 #endif //COMPONENTS_H

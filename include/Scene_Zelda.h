@@ -1,3 +1,5 @@
+#pragma once
+
 #include <memory>
 #include "SFML/Graphics/Text.hpp"
 
@@ -5,6 +7,8 @@
 #include "Components.h"
 #include "Physics.h"
 #include "Scene.h"
+#include "ButtonPanel.h"
+#include <vector>
 
 
 class Scene_Zelda : public Scene {
@@ -18,6 +22,8 @@ class Scene_Zelda : public Scene {
         int ARMOR = 0;
         float CRIT = 0.0f;
         float LUCK = 0.0f;
+        int LEVEL = 1;
+        int XP = 0;
     };
 
 protected:
@@ -36,6 +42,7 @@ protected:
     sf::Sound playerHitSound;
     sf::Sound playerDieSound;
     sf::Sound playerLowHPSound;
+    sf::Sound playerLevelUpSound;
     sf::Sound npcHitSound;
     sf::Sound npcDieSound;
 
@@ -53,6 +60,10 @@ protected:
     void spawnPlayer();
 
     void spawnBullet(std::shared_ptr<Entity> entity);
+
+    void gainXP(int amount);
+
+    int levelUpXP(int currentLevel) const;
 
     vec2 getPosition(int rx, int ry, int tx, int ty) const;
 
@@ -84,6 +95,11 @@ protected:
 
     vec2 gridToMidPixel(float gridX, float gridY,
                         std::shared_ptr<Entity> entity);
+
+    ButtonPanel m_pauseMenu;
+    int m_selectedPauseIndex = 0;
+
+    void initPauseMenu();
 
     std::string playerMovingToRoomDirection();
 

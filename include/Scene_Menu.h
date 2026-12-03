@@ -8,20 +8,15 @@
 #include "SFML/Graphics/Text.hpp"
 #include "Scene.h"
 #include "EntityManager.h"
-
+#include "ButtonPanel.h"
 
 class Scene_Menu : public Scene {
 protected:
     std::string m_title;
-    std::vector<std::string> m_menuStrings;
-
-    sf::Text m_menuText;
-    std::vector<sf::Text> m_menuItems;
-
-    std::vector<std::string> m_levelPaths;
-    size_t m_selectedMenuIndex = 0;
-
     sf::Sound m_titleMusic;
+    sf::Text m_menuText;
+    ButtonPanel m_mainMenu;
+    int m_selectedMenuIndex = 0;
 
     void init();
 

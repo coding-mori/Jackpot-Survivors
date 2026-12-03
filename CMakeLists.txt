@@ -33,7 +33,7 @@ add_executable(notZelda
     ${SRC_FILES}
     ${IMGUI_SOURCES}
     ${IMGUI_SFML_SOURCES}
- "src/Random.cpp" "include/Random.h")
+ "src/Random.cpp" "include/Random.h" "include/UIButton.h" "include/ButtonPanel.h" "src/ButtonPanel.cpp")
 
 # Include directories
 target_include_directories(notZelda PRIVATE

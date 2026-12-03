@@ -38,12 +38,13 @@ Scene_Zelda::Scene_Zelda(GameEngine *game, std::string &levelPath)
 
 void Scene_Zelda::init(const std::string &levelPath) {
   loadLevel(levelPath);
-
+  initPauseMenu();
   m_gridText.setCharacterSize(12);
   m_gridText.setFont(m_game->assets().getFont("Tech"));
 
-  registerAction(sf::Keyboard::Escape, eActionNames::QUIT);
+  registerAction(sf::Keyboard::Escape, eActionNames::PAUSE);
   registerAction(sf::Keyboard::P, eActionNames::PAUSE);
+  registerAction(sf::Keyboard::Return, eActionNames::PLAY);
   registerAction(sf::Keyboard::T, eActionNames::TOGGLE_TEXTURE);
   registerAction(sf::Keyboard::C, eActionNames::TOGGLE_COLLISION);
   registerAction(sf::Keyboard::G, eActionNames::TOGGLE_GRID);
@@ -58,6 +59,7 @@ void Scene_Zelda::init(const std::string &levelPath) {
   playerHitSound = m_game->assets().getSound("SLinkDamaged");
   playerDieSound = m_game->assets().getSound("SLinkDied");
   playerLowHPSound = m_game->assets().getSound("SLinkLowHP");
+  playerLevelUpSound = m_game->assets().getSound("SLevelUp");
   npcHitSound = m_game->assets().getSound("SEnemyDamaged");
   npcDieSound = m_game->assets().getSound("SEnemyDied");
 }
@@ -98,7 +100,10 @@ void Scene_Zelda::loadLevel(const std::string &fileName) {
           >> m_playerConfig.SPEED
           >> m_playerConfig.ARMOR
           >> m_playerConfig.CRIT
-          >> m_playerConfig.LUCK;
+          >> m_playerConfig.LUCK
+          >> m_playerConfig.LEVEL
+          >> m_playerConfig.XP
+          ;
     } else if (configName == "Tile") {
       fileInput >> entityName >> roomPos.x >> roomPos.y >> gridPos.x >>
           gridPos.y >> tileMovement >> tileBlockMovement;
@@ -114,9 +119,17 @@ void Scene_Zelda::loadLevel(const std::string &fileName) {
                                   tileAnimation.getSize(), tileMovement,
                                   tileBlockMovement);
     } else if (configName == "NPC") {
-      fileInput >> entityName >> roomPos.x >> roomPos.y >> gridPos.x >>
-          gridPos.y >> blockMovementNpc >> blockVisionNpc >> maxHealth >>
-          damage;
+        int xpGiven = 0;
+        fileInput >> entityName
+            >> roomPos.x
+            >> roomPos.y
+            >> gridPos.x
+            >> gridPos.y
+            >> blockMovementNpc
+            >> blockVisionNpc
+            >> maxHealth
+            >> damage
+            >> xpGiven;
       auto NPCNode = m_entityManager.addEntity("NPC");
       NPCNode->add<CAnimation>(m_game->assets().getAnimation(entityName), true);
       NPCNode->add<CGridData>(roomPos, gridPos);
@@ -129,6 +142,7 @@ void Scene_Zelda::loadLevel(const std::string &fileName) {
                                  tileAnimation.getSize(), tileMovement,
                                  tileBlockMovement);
       NPCNode->add<CDamage>(damage);
+      NPCNode->add<CExperience>(xpGiven);
       NPCNode->add<CHealth>(maxHealth, maxHealth);
       NPCNode->add<CInvincibility>(
           0); // 0 is how much at current moment npc can be invincible
@@ -196,8 +210,9 @@ void Scene_Zelda::spawnPlayer() {
   p->add<CAnimation>(m_game->assets().getAnimation("LinkStandDown"), true);
   p->add<CBoundingBox>(vec2(m_playerConfig.CX, m_playerConfig.CY),
                      vec2(m_playerConfig.CX, m_playerConfig.CY), true, false);
-  p->add<CHealth>(m_playerConfig.HEALTH, 6);
+  p->add<CHealth>(m_playerConfig.HEALTH, m_playerConfig.HEALTH);
   p->add<CInvincibility>(0);
+  p->add<CExperience>(m_playerConfig.XP, m_playerConfig.LEVEL);
   // TODO:
   // Implement this function so that it uses the parameters input from the
   // level file Those parameters should be stored in the m_playerConfig
@@ -223,6 +238,36 @@ void Scene_Zelda::spawnBullet(std::shared_ptr<Entity> entity) {
     playerAttackSound.play();
 }
 
+int Scene_Zelda::levelUpXP(int currentLevel) const {
+    if (currentLevel <= 1) {
+        return 10;
+    }
+    float multiplier = 1.0f + (static_cast<float>(currentLevel) * 0.01f);
+    return static_cast<int>(std::ceil(10.0f * multiplier));
+}
+
+void Scene_Zelda::gainXP(int amount) {
+    if (amount <= 0 || !m_player->has<CExperience>()) {
+        return;
+    }
+
+    auto& exp = m_player->get<CExperience>();
+    exp.xp += amount;
+
+    int requiredXP = levelUpXP(exp.level);
+    while (exp.xp >= requiredXP) {
+        exp.xp -= requiredXP;
+        exp.level += 1;
+
+        m_playerConfig.LEVEL = exp.level;
+
+        requiredXP = levelUpXP(exp.level);
+        playerLevelUpSound.play();
+    }
+
+    m_playerConfig.XP = exp.xp;
+}
+
 void Scene_Zelda::update() {
     if (!m_paused) {
         m_entityManager.update();
@@ -240,8 +285,10 @@ void Scene_Zelda::update() {
                 playerLowHPSound.play();
             }
         }
-
+        
         m_currentFrame++;
+    } else {
+        m_pauseMenu.update();
     }
     sCamera();
     sRender();
@@ -436,47 +483,69 @@ void Scene_Zelda::npcFollowProcess(std::shared_ptr<Entity>& npcNode) {
     npcTransform.pos += npcTransform.velocity * movementSpeed;
 }
 
-void Scene_Zelda::sDoAction(const Action &action) {
-  // TODO:
-  // Implement all actions described for the game here
-  // Only the setting of the player's input component variables should be set
-  // here Do minimal logic in this function
+void Scene_Zelda::sDoAction(const Action& action) {
+    // TODO:
+    // Implement all actions described for the game here
+    // Only the setting of the player's input component variables should be set
+    // here Do minimal logic in this function
 
     if (action.name() == eActionNames::MOUSE_MOVE) {
         m_mousePos = action.pos();
+
+        if (m_paused) {
+            m_pauseMenu.handleAction(action, m_game->window(),
+                m_game->window().getDefaultView());
+        }
         return;
     }
 
-    switch (action.type()) {
-    case eActionTypes::START:
-        switch (action.name()) {
-        case eActionNames::PAUSE:            setPaused(!m_paused); break;
-        case eActionNames::QUIT:             onEnd(); break;
-        case eActionNames::TOGGLE_TEXTURE:   m_drawTextures = !m_drawTextures; break;
-        case eActionNames::TOGGLE_COLLISION: m_drawCollision = !m_drawCollision; break;
-        case eActionNames::TOGGLE_GRID:      m_drawGrid = !m_drawGrid; break;
-        case eActionNames::UP:               m_player->get<CInput>().up = true; break;
-        case eActionNames::LEFT:             m_player->get<CInput>().left = true; break;
-        case eActionNames::RIGHT:            m_player->get<CInput>().right = true; break;
-        case eActionNames::DOWN:             m_player->get<CInput>().down = true; break;
-        case eActionNames::ATTACK:           m_player->get<CInput>().attack = true; break;
-        default: break;
-        }
-        break;
-
-    case eActionTypes::END:
+    if (action.type() == eActionTypes::END) {
         switch (action.name()) {
         case eActionNames::UP:     m_player->get<CInput>().up = false; break;
         case eActionNames::LEFT:   m_player->get<CInput>().left = false; break;
         case eActionNames::RIGHT:  m_player->get<CInput>().right = false; break;
         case eActionNames::DOWN:   m_player->get<CInput>().down = false; break;
         case eActionNames::ATTACK: m_player->get<CInput>().attack = false; break;
-        default: break;
+        case eActionNames::LEFT_CLICK:
+            if (m_paused) {
+                m_pauseMenu.handleAction(action, m_game->window(),
+                    m_game->window().getDefaultView());
+            }
+            break;
+        default:
+            break;
         }
-        break;
+        return;
+    }
 
-    default:
-        break;
+    if (action.type() == eActionTypes::START) {
+        if (action.name() == eActionNames::PAUSE) {
+            setPaused(!m_paused);
+            if (m_paused) {
+                m_pauseMenu.resetSelection();
+            }
+            return;
+        }
+
+        if (m_paused) {
+            m_pauseMenu.handleAction(action, m_game->window(),
+                m_game->window().getDefaultView());
+            return;
+        }
+
+        switch (action.name()) {
+            case eActionNames::PAUSE:            setPaused(!m_paused); break;
+            case eActionNames::QUIT:             onEnd(); break;
+            case eActionNames::TOGGLE_TEXTURE:   m_drawTextures = !m_drawTextures; break;
+            case eActionNames::TOGGLE_COLLISION: m_drawCollision = !m_drawCollision; break;
+            case eActionNames::TOGGLE_GRID:      m_drawGrid = !m_drawGrid; break;
+            case eActionNames::UP:               m_player->get<CInput>().up = true; break;
+            case eActionNames::LEFT:             m_player->get<CInput>().left = true; break;
+            case eActionNames::RIGHT:            m_player->get<CInput>().right = true; break;
+            case eActionNames::DOWN:             m_player->get<CInput>().down = true; break;
+            case eActionNames::ATTACK:           m_player->get<CInput>().attack = true; break;
+            default: break;
+        }
     }
 }
 
@@ -661,6 +730,9 @@ void Scene_Zelda::sCollision() {
       npcInvinc -= 1;
     }
     if (npcNode->get<CHealth>().current <= 0) {
+      if (npcNode->has<CExperience>()) {
+        gainXP(npcNode->get<CExperience>().xp);
+      }
       destroyAnimationCreate(npcNode->get<CTransform>().pos);
       npcDieSound.play();
       npcNode->destroy();
@@ -676,6 +748,7 @@ void Scene_Zelda::sCollision() {
         m_player->get<CHealth>().current =
             std::max(0, m_player->get<CHealth>().current - damageTaken);
         playerHitSound.play();
+        playerInvinc = 1;
       }
     }
   }
@@ -823,9 +896,6 @@ void Scene_Zelda::sRender() {
     for (const auto &entity : m_entityManager.getEntities()) {
       auto &transform = entity->get<CTransform>();
       sf::Color c = sf::Color::White;
-      if (entity->has<CInvincibility>()) {
-        c = sf::Color(255, 255, 255, 128);
-      }
       if (entity->has<CAnimation>()) {
         auto &animation = entity->get<CAnimation>().animation;
         animation.getSprite().setRotation(transform.angle);
@@ -952,8 +1022,10 @@ void Scene_Zelda::sRender() {
 
   if (m_paused) {
       sf::View view = m_game->window().getView();
-      sf::Vector2f viewCenter = view.getCenter();
-      sf::Vector2f viewSize = view.getSize();
+      sf::View uiView = m_game->window().getDefaultView();
+      sf::Vector2f viewCenter = uiView.getCenter();
+      sf::Vector2f viewSize = uiView.getSize();
+      m_game->window().setView(uiView);
 
       // Semi-transparent dark backdrop covering the current camera view
       sf::RectangleShape overlay(viewSize);
@@ -967,9 +1039,13 @@ void Scene_Zelda::sRender() {
       pauseText.setFillColor(sf::Color::White);
       sf::FloatRect textBounds = pauseText.getLocalBounds();
       pauseText.setOrigin(textBounds.left + textBounds.width / 2.0f,
-          textBounds.top + textBounds.height / 2.0f);
-      pauseText.setPosition(viewCenter);
+                            textBounds.top + textBounds.height / 2.0f);
+      pauseText.setPosition(viewCenter.x, viewCenter.y - 90.0f);
       m_game->window().draw(pauseText);
+
+      m_pauseMenu.draw(m_game->window());
+
+      m_game->window().setView(view);
   }
 }
 
@@ -1022,4 +1098,14 @@ vec2 Scene_Zelda::worldPositionRoom(vec2 roomCoordinates) {
   sf::Vector2 windowSize = m_game->window().getSize();
   return vec2(roomCoordinates.x * windowSize.x,
               roomCoordinates.y * windowSize.y);
+}
+
+void Scene_Zelda::initPauseMenu() {
+    const sf::Font& font = m_game->assets().getFont("Mario");
+    float centerX = static_cast<float>(m_game->window().getSize().x) / 2.0f;
+    float centerY = static_cast<float>(m_game->window().getSize().y) / 2.0f;
+
+    m_pauseMenu.set(font, 26, { 300.0f, 56.0f }, { centerX, centerY + 48.0f },76.0f);
+    m_pauseMenu.addButton("CONTINUE", [this]() { setPaused(false); });
+    m_pauseMenu.addButton("QUIT", [this]() { onEnd(); });
 }

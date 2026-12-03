@@ -10,7 +10,7 @@ class EntityManager;
 
 typedef std::tuple<CTransform, CLifespan, CDamage, CInvincibility, CHealth,
                    CInput, CBoundingBox, CAnimation, CGravity, CState,
-                   CFollowPlayer, CPatrol, CGridData, CObstacleData
+                   CFollowPlayer, CPatrol, CGridData, CObstacleData, CExperience
                    >
     ComponentTuple;
 

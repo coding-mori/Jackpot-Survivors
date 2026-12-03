@@ -84,6 +84,7 @@ Sound SLinkLowHP assets/sounds/zelda_LinkLowHealth.wav
 Sound SLinkPickupHeart assets/sounds/zelda_PickupHeart.wav
 Sound SSwordSlash assets/sounds/zelda_SwordSlash.wav
 Sound SWalkingOnStairs assets/sounds/zelda_WalkingOnStairs.wav
+Sound SLevelUp assets/sounds/Megaman_ZX-Dujing.wav
 Sound STitleTheme assets/sounds/zelda_TitleTheme.ogg
 Font Mario assets/fonts/mario.ttf
 Font Tech assets/fonts/tech.ttf
