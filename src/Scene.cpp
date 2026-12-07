@@ -13,7 +13,25 @@ void Scene::doAction(const Action &action) {
 }
 
 void Scene::setPaused(bool paused) {
+    if (m_paused == paused) return;
     m_paused = paused;
+
+    if (paused) {
+        for (sf::Sound* sound : m_sceneSounds) {
+            if (sound->getStatus() == sf::Sound::Playing) {
+                sound->pause();
+                m_pausedSounds.push_back(sound);
+            }
+        }
+    }
+    else {
+        for (sf::Sound* sound : m_pausedSounds) {
+            if (sound->getStatus() == sf::Sound::Paused) {
+                sound->play();
+            }
+        }
+        m_pausedSounds.clear();
+    }
 }
 
 void Scene::simulate(const size_t frames) {}

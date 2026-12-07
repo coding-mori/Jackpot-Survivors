@@ -17,7 +17,7 @@ GameEngine::GameEngine(const std::string &path) {
 void GameEngine::init(const std::string &path) {
     m_assets.loadFromFile(path);
 
-    m_window.create(sf::VideoMode(1280, 768), "Definitely Not Zelda");
+    m_window.create(sf::VideoMode(1280, 720), "Jackpot Survivors");
     m_window.setFramerateLimit(60);
     m_window.setKeyRepeatEnabled(false);
 
@@ -89,38 +89,24 @@ void GameEngine::sUserInput() {
         }
 
         // this line ignores mouse events if ImGui is the thing clicked
-        if (ImGui::GetIO().WantCaptureMouse) { continue; }
+        if (ImGui::GetIO().WantCaptureMouse) continue;
 
         // mouse event below
-        auto mousePos = sf::Mouse::getPosition(m_window);
-        vec2 pos(static_cast<float>(mousePos.x), static_cast<float>(mousePos.y));
-
-        if (event.type == sf::Event::MouseButtonPressed) {
+        if (event.type == sf::Event::MouseButtonPressed ||
+            event.type == sf::Event::MouseButtonReleased) {
+            vec2 pos(static_cast<float>(event.mouseButton.x),
+                static_cast<float>(event.mouseButton.y));
+            eActionTypes type = eActionTypes::START;
+            if (event.type == sf::Event::MouseButtonReleased) type = eActionTypes::END;
             switch (event.mouseButton.button) {
             case sf::Mouse::Left:
-                currentScene()->doAction(Action(eActionNames::LEFT_CLICK, eActionTypes::START, pos));
+                currentScene()->doAction(Action(eActionNames::LEFT_CLICK, type, pos));
                 break;
             case sf::Mouse::Middle:
-                currentScene()->doAction(Action(eActionNames::MIDDLE_CLICK, eActionTypes::START, pos));
+                currentScene()->doAction(Action(eActionNames::MIDDLE_CLICK, type, pos));
                 break;
             case sf::Mouse::Right:
-                currentScene()->doAction(Action(eActionNames::RIGHT_CLICK, eActionTypes::START, pos));
-                break;
-            default:
-                break;
-            }
-        }
-
-        if (event.type == sf::Event::MouseButtonReleased) {
-            switch (event.mouseButton.button) {
-            case sf::Mouse::Left:
-                currentScene()->doAction(Action(eActionNames::LEFT_CLICK, eActionTypes::END, pos));
-                break;
-            case sf::Mouse::Middle:
-                currentScene()->doAction(Action(eActionNames::MIDDLE_CLICK, eActionTypes::END, pos));
-                break;
-            case sf::Mouse::Right:
-                currentScene()->doAction(Action(eActionNames::RIGHT_CLICK, eActionTypes::END, pos));
+                currentScene()->doAction(Action(eActionNames::RIGHT_CLICK, type, pos));
                 break;
             default:
                 break;

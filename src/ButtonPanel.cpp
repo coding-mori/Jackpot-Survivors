@@ -21,7 +21,12 @@ void ButtonPanel::clear() {
 
 void ButtonPanel::addButton(const std::string& label,
     std::function<void()> onClick) {
-    m_entries.push_back({ label, std::move(onClick) });
+    addButton(label, "", std::move(onClick));
+}
+
+void ButtonPanel::addButton(const std::string& label, const std::string& description,
+    std::function<void()> onClick) {
+    m_entries.push_back({ label, description, std::move(onClick) });
     rebuildButtons();
 }
 
@@ -40,13 +45,16 @@ void ButtonPanel::rebuildButtons() {
             ? sf::Vector2f(m_center.x, m_center.y + offset)
             : sf::Vector2f(m_center.x + offset, m_center.y);
 
-        m_buttons.emplace_back(m_entries[i].label, *m_font, m_charSize,
-            m_buttonSize, pos, m_entries[i].callback);
+        const auto& entry = m_entries[i];
+        m_buttons.emplace_back(entry.label, entry.description, *m_font, m_charSize,
+            m_buttonSize, pos, entry.callback);
+        if (entry.hasCustomFill) m_buttons.back().setFillColors(entry.idle, entry.hovered);
     }
 }
 
 void ButtonPanel::resetSelection() {
     m_selectedIndex = -1;
+    for (auto& button : m_buttons) button.cancelPress();
 }
 
 void ButtonPanel::selectPrev() {
@@ -99,11 +107,13 @@ bool ButtonPanel::handleAction(const Action& action, sf::RenderWindow& window,
 
     if (action.type() == eActionTypes::START) {
         switch (action.name()) {
+            case eActionNames::MENU_PREVIOUS:
             case eActionNames::UP:
             case eActionNames::LEFT:
                 selectPrev();
                 return true;
 
+            case eActionNames::MENU_NEXT:
             case eActionNames::DOWN:
             case eActionNames::RIGHT:
                 selectNext();
@@ -115,6 +125,7 @@ bool ButtonPanel::handleAction(const Action& action, sf::RenderWindow& window,
                 return true;
 
             case eActionNames::LEFT_CLICK: {
+                resetSelection();
                 sf::Vector2f mousePos = window.mapPixelToCoords(
                     sf::Vector2i(static_cast<int>(action.pos().x),
                         static_cast<int>(action.pos().y)),
@@ -159,4 +170,21 @@ void ButtonPanel::draw(sf::RenderWindow& window) const {
     for (const auto& button : m_buttons) {
         button.draw(window);
     }
+}
+void ButtonPanel::setButton(int index, const std::string& label, sf::Color idle, sf::Color hovered) {
+    setButton(index, label, "", idle, hovered);
+}
+
+void ButtonPanel::setButton(int index, const std::string& label, const std::string& description,
+    sf::Color idle, sf::Color hovered) {
+    if (index < 0 || index >= static_cast<int>(m_entries.size())) return;
+    auto& entry = m_entries[index];
+    entry.label = label;
+    entry.description = description;
+    entry.hasCustomFill = true;
+    entry.idle = idle;
+    entry.hovered = hovered;
+    if (m_buttons.empty()) return;
+    m_buttons[index].setText(label, description);
+    m_buttons[index].setFillColors(idle, hovered);
 }

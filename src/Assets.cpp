@@ -48,12 +48,11 @@ void Assets::loadFromFile(const std::string &path) {
 }
 
 void Assets::addTexture(const std::string &name, const std::string &path) {
-    sf::Texture texture;
+    sf::Texture &texture = m_textureMap[name];
     if (!texture.loadFromFile(path)) {
         std::cerr << "Could not load image: " << path << "!\n";
         exit(-1);
     }
-    m_textureMap[name] = texture;
 }
 
 void Assets::addAnimation(const std::string &name, const Animation &animation) {
@@ -70,12 +69,11 @@ void Assets::addFont(const std::string &name, const std::string &path) {
 }
 
 void Assets::addSound(const std::string &name, const std::string &path) {
-    sf::SoundBuffer sb;
+    sf::SoundBuffer &sb = m_soundBuffers[name];
     if (!sb.loadFromFile(path)) {
         std::cerr << "Could not load sound: " << path << "\n";
         exit(-1);
     }
-    m_soundBuffers[name] = sb;
     m_sounds[name] = sf::Sound(m_soundBuffers.at(name));
 }
 

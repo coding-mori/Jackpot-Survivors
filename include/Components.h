@@ -40,6 +40,15 @@ public:
             : lifespan(duration), frameCreated(frame) {}
 };
 
+class CEnemyAttack : public Component {
+public:
+    std::string behavior;
+    float interval{}, remaining{};
+    CEnemyAttack() = default;
+    CEnemyAttack(const std::string& type, float seconds)
+        : behavior(type), interval(seconds), remaining(seconds) {}
+};
+
 class CDamage : public Component {
 public:
     int damage = 1;

@@ -22,7 +22,9 @@ enum class eActionNames {
   LEFT_CLICK,
   MIDDLE_CLICK,
   RIGHT_CLICK,
-  MOUSE_MOVE
+  MOUSE_MOVE,
+  MENU_PREVIOUS,
+  MENU_NEXT
 };
 
 enum class eActionTypes {

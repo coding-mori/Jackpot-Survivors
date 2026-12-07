@@ -15,7 +15,10 @@ enum class ButtonLayout {
 class ButtonPanel {
     struct ButtonEntry {
         std::string label;
+        std::string description;
         std::function<void()> callback;
+        bool hasCustomFill = false;
+        sf::Color idle, hovered;
     };
 
     const sf::Font* m_font = nullptr;
@@ -38,6 +41,11 @@ public:
 
     void clear();
     void addButton(const std::string& label, std::function<void()> onClick);
+    void setButton(int index, const std::string& label, sf::Color idle, sf::Color hovered);
+    void setButton(int index, const std::string& label, const std::string& description,
+        sf::Color idle, sf::Color hovered);
+    void addButton(const std::string& label, const std::string& description,
+        std::function<void()> onClick);
     void resetSelection();
 
     void selectPrev();

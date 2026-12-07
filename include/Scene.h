@@ -3,6 +3,8 @@
 
 #include <memory>
 #include <map>
+#include <vector>
+#include <SFML/Audio.hpp>
 #include "Action.h"
 #include "EntityManager.h"
 
@@ -16,6 +18,7 @@ protected:
     GameEngine *m_game = nullptr;
     EntityManager m_entityManager;
     ActionMap m_actionMap;
+    std::vector<sf::Sound*> m_sceneSounds, m_pausedSounds;
     bool m_paused = false;
     bool m_hasEnded = false;
     size_t m_currentFrame = 0;

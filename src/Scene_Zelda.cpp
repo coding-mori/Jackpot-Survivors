@@ -1,205 +1,130 @@
-#include "SFML/Graphics/CircleShape.hpp"
-#include "SFML/Graphics/RectangleShape.hpp"
-#include "SFML/System/Vector2.hpp"
-#include "SFML/Window/Event.hpp"
-#include <SFML/Window/Keyboard.hpp>
-#include <Random.h>
-#include <fstream>
-#include <iostream>
-#include <memory>
-#include <string>
-#include <cmath>
-
-#include "../libs/imgui/imgui-SFML.h"
-#include "../libs/imgui/imgui.h"
-
+#include "../include/Scene_Zelda.h"
+#include "../include/Action.h"
 #include "../include/Components.h"
 #include "../include/GameEngine.h"
-#include "../include/Scene_Zelda.h"
+#include "../include/Physics.h"
+#include "../include/Random.h"
 #include "../include/Scene_Menu.h"
-#include "../include/aStar.h"
 
-struct lineOfView {
-  vec2 pointA; // start point
-  vec2 pointB; // end point
-};
+#include <SFML/Graphics.hpp>
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <sstream>
+#include <iostream>
 
-struct rectangleLineSide {
-  lineOfView left;
-  lineOfView up;
-  lineOfView right;
-  lineOfView down;
-};
+constexpr double s_tickSeconds = 1.0 / 60.0;
+constexpr float s_movementTickSeconds = static_cast<float>(s_tickSeconds);
 
-Scene_Zelda::Scene_Zelda(GameEngine *game, std::string &levelPath)
+static void setHitbox(const std::shared_ptr<Entity>& entity, vec2 size, bool blocks) {
+    entity->add<CBoundingBox>(entity->get<CTransform>().pos, size, blocks, false);
+}
+
+static void setPosition(const std::shared_ptr<Entity>& entity, vec2 center) {
+    entity->add<CTransform>(center);
+    entity->get<CTransform>().prevPos = center;
+}
+
+static void syncHitbox(const std::shared_ptr<Entity>& entity) {
+    auto& box = entity->get<CBoundingBox>();
+    const auto& transform = entity->get<CTransform>();
+    box.prevCenter = transform.prevPos;
+    box.center = transform.pos;
+}
+
+Scene_Zelda::Scene_Zelda(GameEngine *game, const std::string &levelPath)
     : Scene(game), m_levelPath(levelPath) {
   init(m_levelPath);
 }
 
 void Scene_Zelda::init(const std::string &levelPath) {
   loadLevel(levelPath);
+  if (!isReady()) return;
   initPauseMenu();
-  m_gridText.setCharacterSize(12);
-  m_gridText.setFont(m_game->assets().getFont("Tech"));
 
   registerAction(sf::Keyboard::Escape, eActionNames::PAUSE);
   registerAction(sf::Keyboard::P, eActionNames::PAUSE);
   registerAction(sf::Keyboard::Return, eActionNames::PLAY);
   registerAction(sf::Keyboard::T, eActionNames::TOGGLE_TEXTURE);
   registerAction(sf::Keyboard::C, eActionNames::TOGGLE_COLLISION);
-  registerAction(sf::Keyboard::G, eActionNames::TOGGLE_GRID);
+  registerAction(sf::Keyboard::Up, eActionNames::MENU_PREVIOUS);
+  registerAction(sf::Keyboard::Left, eActionNames::MENU_PREVIOUS);
+  registerAction(sf::Keyboard::Down, eActionNames::MENU_NEXT);
+  registerAction(sf::Keyboard::Right, eActionNames::MENU_NEXT);
   registerAction(sf::Keyboard::W, eActionNames::UP);
   registerAction(sf::Keyboard::A, eActionNames::LEFT);
   registerAction(sf::Keyboard::D, eActionNames::RIGHT);
   registerAction(sf::Keyboard::S, eActionNames::DOWN);
   registerAction(sf::Keyboard::Space, eActionNames::ATTACK);
 
-  // TODO: Register the actions required to play the game
   playerAttackSound = m_game->assets().getSound("SSwordSlash");
   playerHitSound = m_game->assets().getSound("SLinkDamaged");
   playerDieSound = m_game->assets().getSound("SLinkDied");
   playerLowHPSound = m_game->assets().getSound("SLinkLowHP");
-  playerLevelUpSound = m_game->assets().getSound("SLevelUp");
   npcHitSound = m_game->assets().getSound("SEnemyDamaged");
   npcDieSound = m_game->assets().getSound("SEnemyDied");
+  npcShootSound = m_game->assets().getSound("SSwordSlashEnemy");
+  modSpinningSound = m_game->assets().getSound("SModSpinning");
+  modRevealSound = m_game->assets().getSound("SModReveal");
+  modJackpotSound = m_game->assets().getSound("SModJackpot");
+  m_gameMusic = m_game->assets().getSound("SGameTheme");
+  m_gameMusic.setLoop(true);
+  m_gameMusic.play();
+  const auto viewSize = m_game->window().getDefaultView().getSize();
+  m_upgradeMenu.set(m_game->assets().getFont("determination"), 22, {viewSize.x * 0.26f, 90},
+                    {viewSize.x / 2, viewSize.y / 2 + 45}, viewSize.x * 0.29f, ButtonLayout::Horizontal);
+  m_deathMenu.set(m_game->assets().getFont("determination"), 26, {300,56}, {viewSize.x/2,viewSize.y/2+60}, 76);
+  m_deathMenu.addButton("TRY AGAIN", [this]() {
+      m_game->changeScene("PLAY", std::make_shared<Scene_Zelda>(m_game, m_levelPath));
+  });
+  m_deathMenu.addButton("QUIT", [this]() { m_game->quit(); });
+  sCamera();
+  auto mousePos = sf::Mouse::getPosition(m_game->window());
+  m_mousePos = vec2(static_cast<float>(mousePos.x), static_cast<float>(mousePos.y));
+  if (m_playerConfig.XP >= levelUpXP(m_playerConfig.LEVEL)) {
+    m_player->get<CExperience>().xp = 0;
+    gainXP(m_playerConfig.XP);
+  }
+  m_sceneSounds = {
+    &playerAttackSound, &playerHitSound, &playerDieSound,
+    &playerLowHPSound, &playerLevelUpSound,
+    &npcHitSound, &npcDieSound,
+    &modSpinningSound, &modRevealSound, &modJackpotSound, &m_gameMusic
+  };
+  m_frameClock.restart();
 }
 
 void Scene_Zelda::loadLevel(const std::string &fileName) {
   m_entityManager = EntityManager();
 
-  // TODO:
-  // Load the level file and put all entities in the manager
-  // Use the getPosition() function below to convert room-tile coords to game
-  // world coords
-  // Reading data in level file here
   std::ifstream fileInput(fileName);
   if (!fileInput.is_open()) {
     std::cerr << "Could not open config file: " << fileName << std::endl;
     exit(1);
-  }
-  std::string configName;
-  std::string entityName;
-  vec2 roomPos;
-  vec2 gridPos;
-  int tileMovement;
-  int tileBlockMovement;
-  int maxHealth;
-  int damage;
-  int blockMovementNpc;
-  int blockVisionNpc;
-  while (fileInput >> configName) {
-    if (configName == "Player") {
-      fileInput >> m_playerConfig.X
-          >> m_playerConfig.Y
-          >> m_playerConfig.CX
-          >> m_playerConfig.CY
-          >> m_playerConfig.HEALTH
-          >> m_playerConfig.DAMAGE
-          >> m_playerConfig.ATTACK_SPEED
-		  >> m_playerConfig.ATTACK_COOLDOWN
-          >> m_playerConfig.SPEED
-          >> m_playerConfig.ARMOR
-          >> m_playerConfig.CRIT
-          >> m_playerConfig.LUCK
-          >> m_playerConfig.LEVEL
-          >> m_playerConfig.XP
-          ;
-    } else if (configName == "Tile") {
-      fileInput >> entityName >> roomPos.x >> roomPos.y >> gridPos.x >>
-          gridPos.y >> tileMovement >> tileBlockMovement;
-      auto tileNode = m_entityManager.addEntity("Tile");
-      tileNode->add<CAnimation>(m_game->assets().getAnimation(entityName),
-                                true);
-      vec2 tilePosition = gridToMidPixel(gridPos.x, gridPos.y, tileNode);
-      vec2 roomPosition = worldPositionRoom(roomPos);
-      tileNode->add<CGridData>(roomPos, gridPos);
-      Animation tileAnimation = tileNode->get<CAnimation>().animation;
-      tileNode->add<CTransform>(roomPosition + tilePosition);
-      tileNode->add<CBoundingBox>(tileAnimation.getSize(),
-                                  tileAnimation.getSize(), tileMovement,
-                                  tileBlockMovement);
-    } else if (configName == "NPC") {
-        int xpGiven = 0;
-        fileInput >> entityName
-            >> roomPos.x
-            >> roomPos.y
-            >> gridPos.x
-            >> gridPos.y
-            >> blockMovementNpc
-            >> blockVisionNpc
-            >> maxHealth
-            >> damage
-            >> xpGiven;
-      auto NPCNode = m_entityManager.addEntity("NPC");
-      NPCNode->add<CAnimation>(m_game->assets().getAnimation(entityName), true);
-      NPCNode->add<CGridData>(roomPos, gridPos);
-      vec2 NPCPosition = gridToMidPixel(gridPos.x, gridPos.y, NPCNode);
-      vec2 roomPosition = worldPositionRoom(roomPos);
-      Animation tileAnimation = NPCNode->get<CAnimation>().animation;
-      NPCNode->add<CTransform>(roomPosition + NPCPosition);
-      auto npcPositionTest = NPCNode->get<CTransform>().pos;
-      NPCNode->add<CBoundingBox>(tileAnimation.getSize(),
-                                 tileAnimation.getSize(), tileMovement,
-                                 tileBlockMovement);
-      NPCNode->add<CDamage>(damage);
-      NPCNode->add<CExperience>(xpGiven);
-      NPCNode->add<CHealth>(maxHealth, maxHealth);
-      NPCNode->add<CInvincibility>(
-          0); // 0 is how much at current moment npc can be invincible
-      std::string behavior;
-      if (fileInput >> behavior) {
-        if (behavior == "Follow") {
-          int speedFollow;
-          fileInput >> speedFollow;
-          NPCNode->add<CFollowPlayer>(NPCNode->get<CTransform>().pos,
-                                      speedFollow);
-        } else if (behavior == "Patrol") {
-          NPCNode->add<CPatrol>();
-          int speedNpc;
-          int countOfPoints;
-          fileInput >> speedNpc;
-          fileInput >> countOfPoints;
-          std::vector<vec2> &patrolPoints = NPCNode->get<CPatrol>().positions;
-          NPCNode->get<CPatrol>().speed = speedNpc;
-          int x, y;
-          // Keep consuming pairs until line ends or file hits next keyword
-          vec2 transformCoordinates;
-          while (fileInput.peek() != '\n' && fileInput >> x >> y) {
-            vec2 transformPosition = gridToMidPixel(x, y, NPCNode);
-            transformCoordinates = roomPosition + transformPosition;
-            patrolPoints.push_back(transformCoordinates);
-          }
-        }
-      }
-    } else if (configName == "Obstacle") {
-      fileInput >> entityName >> roomPos.x >> roomPos.y;
-      auto obstacleNode = m_entityManager.addEntity("Obstacle");
-      obstacleNode->add<CObstacleData>();
-      obstacleNode->get<CObstacleData>().name = entityName;
-      obstacleNode->get<CObstacleData>().room = roomPos;
-      std::vector<vec2> &obstaclePoints =
-          obstacleNode->get<CObstacleData>().positions;
-      std::string behavior;
-      int x, y;
-      if (fileInput >> behavior) {
-        if (behavior == "Tiles") {
-          while (fileInput.peek() != '\n' && fileInput >> x >> y) {
-            obstaclePoints.push_back(vec2(x, y));
-          }
-        }
-      }
     }
-  }
-  spawnPlayer();
-}
-
-vec2 Scene_Zelda::getPosition(int rx, int ry, int tx, int ty) const {
-  // TODO:
-  // Implement this function, which takes in the room (rx, ry)
-  // as well as the tile (tx, ty), and return the vec2 game world
-  // position of the center of the entity
-
-  return vec2(0, 0);
+    if (!readGameConfig(fileInput, m_gameConfig)) {
+        std::cerr << "Could not load game config: " << fileName << '\n';
+        return;
+    }
+    m_playerConfig.X = m_gameConfig.spawn.x;
+    m_playerConfig.Y = m_gameConfig.spawn.y;
+    m_playerConfig.CX = m_gameConfig.playerSize.x;
+    m_playerConfig.CY = m_gameConfig.playerSize.y;
+    m_playerConfig.HEALTH = static_cast<int>(m_gameConfig.stats[MaxHP]);
+    m_playerConfig.DAMAGE = static_cast<int>(m_gameConfig.stats[Damage]);
+    m_playerConfig.ATTACK_SPEED = m_gameConfig.stats[AttackSpeed];
+    m_playerConfig.SPEED = m_gameConfig.stats[MoveSpeed];
+    m_playerConfig.ARMOR = static_cast<int>(m_gameConfig.stats[Armor]);
+    m_playerConfig.CRIT = m_gameConfig.stats[Crit];
+    m_playerConfig.LUCK = static_cast<int>(m_gameConfig.stats[Luck]);
+    m_playerConfig.LEVEL = m_gameConfig.level;
+    m_playerConfig.XP = m_gameConfig.xp;
+    m_playerConfig.ATTACK_COOLDOWN = m_gameConfig.initialCooldown * 60.0f;
+    m_directorCredits = m_gameConfig.director.startingCredits;
+    m_nextSpawnTime = m_gameConfig.director.waveDelay;
+    updateBoundary();
+    spawnPlayer();
+    m_entityManager.update();
 }
 
 void Scene_Zelda::spawnPlayer() {
@@ -208,7 +133,8 @@ void Scene_Zelda::spawnPlayer() {
   p->add<CTransform>(vec2(m_playerConfig.X, m_playerConfig.Y));
   p->get<CTransform>().prevPos = p->get<CTransform>().pos;
   p->add<CAnimation>(m_game->assets().getAnimation("LinkStandDown"), true);
-  p->add<CBoundingBox>(vec2(m_playerConfig.CX, m_playerConfig.CY),
+  p->add<CInput>();
+  p->add<CBoundingBox>(p->get<CTransform>().pos,
                      vec2(m_playerConfig.CX, m_playerConfig.CY), true, false);
   p->add<CHealth>(m_playerConfig.HEALTH, m_playerConfig.HEALTH);
   p->add<CInvincibility>(0);
@@ -231,7 +157,7 @@ void Scene_Zelda::spawnBullet(std::shared_ptr<Entity> entity) {
     bulletNode->get<CTransform>().velocity = vec2(directionNorm.x * BULLET_SPEED, directionNorm.y * BULLET_SPEED);
     bulletNode->get<CTransform>().prevPos = playerPos;
 
-    bulletNode->add<CBoundingBox>(vec2(16, 16), vec2(16, 16), false, false);
+    bulletNode->add<CBoundingBox>(playerPos, vec2(16, 16), false, false);
     bulletNode->add<CLifespan>(120, 0);
     bulletNode->add<CAnimation>(m_game->assets().getAnimation("Bullet"), true);
 
@@ -239,11 +165,8 @@ void Scene_Zelda::spawnBullet(std::shared_ptr<Entity> entity) {
 }
 
 int Scene_Zelda::levelUpXP(int currentLevel) const {
-    if (currentLevel <= 1) {
-        return 10;
-    }
-    float multiplier = 1.0f + (static_cast<float>(currentLevel) * 0.01f);
-    return static_cast<int>(std::ceil(10.0f * multiplier));
+	if (currentLevel <= 1) return 10;
+    return static_cast<int>(std::ceil(10.0f * static_cast<float>(currentLevel/2)));
 }
 
 void Scene_Zelda::gainXP(int amount) {
@@ -252,32 +175,56 @@ void Scene_Zelda::gainXP(int amount) {
     }
 
     auto& exp = m_player->get<CExperience>();
+    bool wasChoosing = m_pendingOffers > 0;
     exp.xp += amount;
 
     int requiredXP = levelUpXP(exp.level);
     while (exp.xp >= requiredXP) {
         exp.xp -= requiredXP;
         exp.level += 1;
+        ++m_pendingOffers;
+        auto& hp = m_player->get<CHealth>();
+        hp.current = std::min(hp.max, hp.current + 1);
 
         m_playerConfig.LEVEL = exp.level;
 
         requiredXP = levelUpXP(exp.level);
-        playerLevelUpSound.play();
     }
 
     m_playerConfig.XP = exp.xp;
+    if (!wasChoosing && m_pendingOffers > 0) beginOffer();
 }
 
 void Scene_Zelda::update() {
-    if (!m_paused) {
-        m_entityManager.update();
+    if (!isReady()) return;
+    const double frameTime = m_frameClock.restart().asSeconds();
+    if (m_gameOver) m_deathMenu.update();
+    else if (m_paused) m_pauseMenu.update();
+    else if (m_pendingOffers) updateOffer(frameTime);
+    else {
+        m_accumulatedTime += std::min(frameTime, 0.25);
+        while (m_accumulatedTime >= s_tickSeconds && m_pendingOffers == 0 && !m_gameOver) {
+            m_accumulatedTime -= s_tickSeconds;
+            tick();
+        }
+    }
+    if (m_paused || m_pendingOffers || m_gameOver) m_accumulatedTime = 0;
+    sCamera();
+    sRender();
+}
 
-        sAI();
-        sMovement();
-        sStatus();
-        sCollision();
-        sAnimation();
-
+void Scene_Zelda::tick() {
+    m_entityManager.update();
+    m_directorCredits += m_gameConfig.director.creditsPerSecond(static_cast<float>(m_elapsedSeconds + s_tickSeconds * 0.5), playerLevel()) * s_tickSeconds;
+    m_elapsedSeconds += s_tickSeconds;
+    updateObstacles();
+    sDirector();
+    sAI();
+    sMovement();
+    sStatus();
+    sCollision();
+    if (m_gameOver) return;
+    sAnimation();
         // Play low hp sound of player
         if (m_player->get<CHealth>().current <
             (m_player->get<CHealth>().max / 2.0f) / 2.0f) {
@@ -287,343 +234,83 @@ void Scene_Zelda::update() {
         }
         
         m_currentFrame++;
-    } else {
-        m_pauseMenu.update();
-    }
-    sCamera();
-    sRender();
 }
 
 void Scene_Zelda::sMovement() {
-  // TODO:
-  // Implement all player movement functionality here based on
-  // the player's input component variables
-  auto &playerTransform = m_player->get<CTransform>();
-  auto &playerInput = m_player->get<CInput>();
-  auto &playerAnimation = m_player->get<CAnimation>().animation;
+    // TODO:
+    // Implement all player movement functionality here based on
+    // the player's input component variables
+    auto& playerTransform = m_player->get<CTransform>();
+    auto& playerInput = m_player->get<CInput>();
+    auto& playerAnimation = m_player->get<CAnimation>().animation;
 
-  vec2 moveDirection(0.0f, 0.0f);
-  if (playerInput.up)    moveDirection.y -= 1.0f;
-  if (playerInput.down)  moveDirection.y += 1.0f;
-  if (playerInput.left)  moveDirection.x -= 1.0f;
-  if (playerInput.right) moveDirection.x += 1.0f;
+    vec2 moveDirection(0.0f, 0.0f);
+    if (playerInput.up)    moveDirection.y -= 1.0f;
+    if (playerInput.down)  moveDirection.y += 1.0f;
+    if (playerInput.left)  moveDirection.x -= 1.0f;
+    if (playerInput.right) moveDirection.x += 1.0f;
 
-  float length = std::sqrt(moveDirection.x * moveDirection.x + moveDirection.y * moveDirection.y);
-  if (length > 0.0f) {
-      moveDirection.x /= length;
-      moveDirection.y /= length;
-      m_isMoving = true;
+    float length = std::sqrt(moveDirection.x * moveDirection.x + moveDirection.y * moveDirection.y);
+    if (length > 0.0f) {
+        moveDirection.x /= length;
+        moveDirection.y /= length;
+        m_isMoving = true;
 
-      if (moveDirection.x < 0.0f) {
-          if (playerAnimation.getName() != "LinkMoveRight") {
-              m_player->add<CAnimation>(m_game->assets().getAnimation("LinkMoveRight"), true);
-          }
-          m_playerLookAt = "LEFT";
-          m_animationIsFlipped = true;
-          m_player->get<CAnimation>().animation.setFlipped(true);
-      }
-      else if (moveDirection.x > 0.0f) {
-          if (playerAnimation.getName() != "LinkMoveRight") {
-              m_player->add<CAnimation>(m_game->assets().getAnimation("LinkMoveRight"), true);
-          }
-          m_playerLookAt = "RIGHT";
-          m_animationIsFlipped = false;
-          m_player->get<CAnimation>().animation.setFlipped(false);
-      }
-      else if (moveDirection.y < 0.0f) {
-          if (playerAnimation.getName() != "LinkMoveUp") {
-              m_player->add<CAnimation>(m_game->assets().getAnimation("LinkMoveUp"), true);
-          }
-          m_playerLookAt = "UP";
-          m_animationIsFlipped = false;
-          m_player->get<CAnimation>().animation.setFlipped(false);
-      }
-      else if (moveDirection.y > 0.0f) {
-          if (playerAnimation.getName() != "LinkMoveDown") {
-              m_player->add<CAnimation>(m_game->assets().getAnimation("LinkMoveDown"), true);
-          }
-          m_playerLookAt = "DOWN";
-          m_animationIsFlipped = false;
-          m_player->get<CAnimation>().animation.setFlipped(false);
-      }
-  }
-  else {
-      m_isMoving = false;
-  }
-
-  playerTransform.velocity = moveDirection * m_playerConfig.SPEED;
-  playerTransform.prevPos = playerTransform.pos;
-  playerTransform.pos += playerTransform.velocity;
-
-  // Bullet movement
-  for (auto& entity : m_entityManager.getEntities("bullet")) {
-      auto& transform = entity->get<CTransform>();
-      transform.prevPos = transform.pos;
-      transform.pos += transform.velocity;
-  }
-
-  // NPC movement
-  // Inside Scene_Zelda::sMovement()
-  for (auto &entity : m_entityManager.getEntities("NPC")) {
-    if (entity->has<CFollowPlayer>()) {
-      auto &npcTransform = entity->get<CTransform>();
-      if (npcTransform.pos.distance(m_player->get<CTransform>().pos) > 3) {
-        npcPathFindProcess(entity);
-        npcFollowProcess(entity);
-      } else {
-        npcTransform.velocity = vec2(0, 0);
-      }
-    }
-  }
-}
-
-void Scene_Zelda::npcPathFindProcess(std::shared_ptr<Entity>& npcNode) {
-    vec2 npcGridCoordinate = getCell(npcNode->get<CTransform>().pos, 64);
-    vec2 playerGridCoordinate = getCell(m_player->get<CTransform>().pos, 64);
-    vec2& npcRoom = npcNode->get<CGridData>().roomPosition;
-    vec2& playerRoom = m_player->get<CGridData>().roomPosition;
-
-    if (npcGridCoordinate == playerGridCoordinate) {
-        return;
-    }
-
-    if (npcRoom == playerRoom && !npcNode->get<CFollowPlayer>().playerFollowing) {
-        std::vector<vec2> obstacleCells;
-        std::string roomNameNode = "Obstacle" + std::to_string((int)npcRoom.x) +
-            std::to_string((int)npcRoom.y);
-        for (auto& obstacleNode : m_entityManager.getEntities("Obstacle")) {
-            if (obstacleNode->get<CObstacleData>().name == roomNameNode) {
-                obstacleCells = obstacleNode->get<CObstacleData>().positions;
+        if (moveDirection.x < 0.0f) {
+            if (playerAnimation.getName() != "LinkMoveRight") {
+                m_player->add<CAnimation>(m_game->assets().getAnimation("LinkMoveRight"), true);
             }
+            m_playerLookAt = "LEFT";
+            m_animationIsFlipped = true;
+            m_player->get<CAnimation>().animation.setFlipped(true);
         }
-
-        std::vector<vec2> pathFindResult =
-            pathFind(npcGridCoordinate, playerGridCoordinate, obstacleCells);
-
-        if (!pathFindResult.empty()) {
-            if (pathFindResult[0] == npcGridCoordinate) {
-                if (pathFindResult.size() > 1) {
-                    npcNode->get<CFollowPlayer>().playerPath = { pathFindResult[1] };
-                    npcNode->get<CFollowPlayer>().playerFollowing = true;
-                }
+        else if (moveDirection.x > 0.0f) {
+            if (playerAnimation.getName() != "LinkMoveRight") {
+                m_player->add<CAnimation>(m_game->assets().getAnimation("LinkMoveRight"), true);
             }
-            else {
-                npcNode->get<CFollowPlayer>().playerPath = { pathFindResult[0] };
-                npcNode->get<CFollowPlayer>().playerFollowing = true;
+            m_playerLookAt = "RIGHT";
+            m_animationIsFlipped = false;
+            m_player->get<CAnimation>().animation.setFlipped(false);
+        }
+        else if (moveDirection.y < 0.0f) {
+            if (playerAnimation.getName() != "LinkMoveUp") {
+                m_player->add<CAnimation>(m_game->assets().getAnimation("LinkMoveUp"), true);
             }
+            m_playerLookAt = "UP";
+            m_animationIsFlipped = false;
+            m_player->get<CAnimation>().animation.setFlipped(false);
+        }
+        else if (moveDirection.y > 0.0f) {
+            if (playerAnimation.getName() != "LinkMoveDown") {
+                m_player->add<CAnimation>(m_game->assets().getAnimation("LinkMoveDown"), true);
+            }
+            m_playerLookAt = "DOWN";
+            m_animationIsFlipped = false;
+            m_player->get<CAnimation>().animation.setFlipped(false);
         }
     }
-}
-
-void Scene_Zelda::npcPathFindToHomeProcess(std::shared_ptr<Entity> &npcNode) {
-  vec2 npcGridCoordinate = getCell(npcNode->get<CTransform>().pos, 64);
-  vec2 playerGridCoordinate = getCell(npcNode->get<CFollowPlayer>().home, 64);
-  vec2 &npcRoom = npcNode->get<CGridData>().roomPosition;
-  vec2 &playerRoom = m_player->get<CGridData>().roomPosition;
-
-  if (npcRoom == playerRoom &&
-      npcNode->get<CFollowPlayer>().playerFollowing == false) {
-    std::vector<vec2> obstacleCells;
-    std::string roomNameNode = "Obstacle" + std::to_string((int)npcRoom.x) +
-                               std::to_string((int)npcRoom.y);
-    for (auto &obstacleNode : m_entityManager.getEntities("Obstacle")) {
-      if (obstacleNode->get<CObstacleData>().name == roomNameNode) {
-        obstacleCells = obstacleNode->get<CObstacleData>().positions;
-      }
-    }
-    std::vector<vec2> pathFindResult =
-        pathFind(npcGridCoordinate, playerGridCoordinate, obstacleCells);
-    if (pathFindResult.size() > 0) {
-      auto pathNode = pathFindResult[0];
-      if (pathNode == npcGridCoordinate) {
-        if (pathFindResult.size() >= 1) {
-          npcNode->get<CFollowPlayer>().playerPath = {pathFindResult[1]};
-        }
-      } else {
-        npcNode->get<CFollowPlayer>().playerPath = {pathFindResult[0]};
-      }
-      npcNode->get<CFollowPlayer>().playerFollowing = true;
-    }
-  }
-}
-
-void Scene_Zelda::npcFollowProcess(std::shared_ptr<Entity>& npcNode) {
-    auto& npcFollow = npcNode->get<CFollowPlayer>();
-    auto& npcTransform = npcNode->get<CTransform>();
-    npcTransform.velocity = vec2(0, 0);
-
-    if (!npcFollow.playerFollowing || npcFollow.playerPath.empty()) {
-        return;
+    else {
+        m_isMoving = false;
     }
 
-    auto pointPosition = npcFollow.playerPath[npcFollow.currentPosition];
-    auto movementSpeed = npcFollow.speed;
-    vec2 tilePosition = gridToMidPixel(pointPosition.x, pointPosition.y, npcNode);
-    vec2 roomPosition = worldPositionRoom(npcNode->get<CGridData>().roomPosition);
-    vec2 actualPosition = roomPosition + tilePosition;
+    playerTransform.velocity = moveDirection * (m_playerConfig.SPEED * s_movementTickSeconds);
+    playerTransform.prevPos = playerTransform.pos;
+    playerTransform.pos = navigation(m_player->get<CBoundingBox>().halfSize).slide(playerTransform.pos, playerTransform.velocity);
+    syncHitbox(m_player);
 
-    if (npcTransform.pos.distance(actualPosition) < 3) {
-        if (npcFollow.currentPosition + 1 < npcFollow.playerPath.size()) {
-            npcFollow.currentPosition += 1;
-            pointPosition = npcFollow.playerPath[npcFollow.currentPosition];
-            tilePosition = gridToMidPixel(pointPosition.x, pointPosition.y, npcNode);
-            actualPosition = roomPosition + tilePosition;
+    for (const auto& bulletNode : m_entityManager.getEntities("bullet")) {
+        auto& transform = bulletNode->get<CTransform>();
+        transform.prevPos = transform.pos;
+        const vec2 end = transform.pos + transform.velocity;
+        if (!navigation({ 8,8 }).clearSegment(transform.pos, end)) {
+            bulletNode->destroy();
         }
         else {
-            npcFollow.playerFollowing = false;
-            npcFollow.playerPath.clear();
-            npcFollow.currentPosition = 0;
-            return;
+            transform.pos = end;
+            syncHitbox(bulletNode);
         }
+
     }
-
-    vec2 npcNodeNormalize = npcTransform.pos.normalizeToTarget(actualPosition);
-    npcTransform.velocity = vec2(npcNodeNormalize.x * movementSpeed,
-        npcNodeNormalize.y * movementSpeed);
-    npcTransform.pos += npcTransform.velocity * movementSpeed;
-}
-
-void Scene_Zelda::sDoAction(const Action& action) {
-    // TODO:
-    // Implement all actions described for the game here
-    // Only the setting of the player's input component variables should be set
-    // here Do minimal logic in this function
-
-    if (action.name() == eActionNames::MOUSE_MOVE) {
-        m_mousePos = action.pos();
-
-        if (m_paused) {
-            m_pauseMenu.handleAction(action, m_game->window(),
-                m_game->window().getDefaultView());
-        }
-        return;
-    }
-
-    if (action.type() == eActionTypes::END) {
-        switch (action.name()) {
-        case eActionNames::UP:     m_player->get<CInput>().up = false; break;
-        case eActionNames::LEFT:   m_player->get<CInput>().left = false; break;
-        case eActionNames::RIGHT:  m_player->get<CInput>().right = false; break;
-        case eActionNames::DOWN:   m_player->get<CInput>().down = false; break;
-        case eActionNames::ATTACK: m_player->get<CInput>().attack = false; break;
-        case eActionNames::LEFT_CLICK:
-            if (m_paused) {
-                m_pauseMenu.handleAction(action, m_game->window(),
-                    m_game->window().getDefaultView());
-            }
-            break;
-        default:
-            break;
-        }
-        return;
-    }
-
-    if (action.type() == eActionTypes::START) {
-        if (action.name() == eActionNames::PAUSE) {
-            setPaused(!m_paused);
-            if (m_paused) {
-                m_pauseMenu.resetSelection();
-            }
-            return;
-        }
-
-        if (m_paused) {
-            m_pauseMenu.handleAction(action, m_game->window(),
-                m_game->window().getDefaultView());
-            return;
-        }
-
-        switch (action.name()) {
-            case eActionNames::PAUSE:            setPaused(!m_paused); break;
-            case eActionNames::QUIT:             onEnd(); break;
-            case eActionNames::TOGGLE_TEXTURE:   m_drawTextures = !m_drawTextures; break;
-            case eActionNames::TOGGLE_COLLISION: m_drawCollision = !m_drawCollision; break;
-            case eActionNames::TOGGLE_GRID:      m_drawGrid = !m_drawGrid; break;
-            case eActionNames::UP:               m_player->get<CInput>().up = true; break;
-            case eActionNames::LEFT:             m_player->get<CInput>().left = true; break;
-            case eActionNames::RIGHT:            m_player->get<CInput>().right = true; break;
-            case eActionNames::DOWN:             m_player->get<CInput>().down = true; break;
-            case eActionNames::ATTACK:           m_player->get<CInput>().attack = true; break;
-            default: break;
-        }
-    }
-}
-
-void Scene_Zelda::sAI() {
-  // TODO: Implement enemy AI
-  // Implement Follow behavior
-  for (auto &npcNode : m_entityManager.getEntities("NPC")) {
-    if (npcNode->has<CFollowPlayer>()) {
-      lineOfView rayCast;
-      rayCast.pointA = npcNode->get<CTransform>().pos;
-      rayCast.pointB = m_player->get<CTransform>().pos;
-      npcNode->get<CFollowPlayer>().playerVisible = true;
-      for (auto &entity : m_entityManager.getEntities("Tile")) {
-        auto cBBTile = entity->get<CBoundingBox>();
-        auto tileTransform = entity->get<CTransform>();
-        if (cBBTile.blockVision) {
-          rectangleLineSide rectangleLines;
-          lineOfView leftSideLine;
-          lineOfView upSideLine;
-          lineOfView rightSideLine;
-          lineOfView downSideLine;
-          leftSideLine.pointA = vec2(tileTransform.pos.x - cBBTile.halfSize.x,
-                                     tileTransform.pos.y - cBBTile.halfSize.y);
-          leftSideLine.pointB = vec2(tileTransform.pos.x - cBBTile.halfSize.x,
-                                     tileTransform.pos.y + cBBTile.halfSize.y);
-          upSideLine.pointA = vec2(tileTransform.pos.x - cBBTile.halfSize.x,
-                                   tileTransform.pos.y - cBBTile.halfSize.y);
-          upSideLine.pointB = vec2(tileTransform.pos.x + cBBTile.halfSize.x,
-                                   tileTransform.pos.y - cBBTile.halfSize.y);
-          rightSideLine.pointA = vec2(tileTransform.pos.x + cBBTile.halfSize.x,
-                                      tileTransform.pos.y - cBBTile.halfSize.y);
-          rightSideLine.pointB = vec2(tileTransform.pos.x + cBBTile.halfSize.x,
-                                      tileTransform.pos.y + cBBTile.halfSize.y);
-          downSideLine.pointA = vec2(tileTransform.pos.x - cBBTile.halfSize.x,
-                                     tileTransform.pos.y + cBBTile.halfSize.y);
-          downSideLine.pointB = vec2(tileTransform.pos.x + cBBTile.halfSize.x,
-                                     tileTransform.pos.y + cBBTile.halfSize.y);
-          rectangleLines.up = upSideLine;
-          rectangleLines.down = downSideLine;
-          rectangleLines.left = leftSideLine;
-          rectangleLines.right = rightSideLine;
-
-          Intersect leftLineIntresect;
-          Intersect upLineIntersect;
-          Intersect rightLineIntersect;
-          Intersect downLineIntersect;
-
-          leftLineIntresect =
-              Physics::LineIntersect(rayCast.pointA, rayCast.pointB,
-                                     leftSideLine.pointA, leftSideLine.pointB);
-          upLineIntersect =
-              Physics::LineIntersect(rayCast.pointA, rayCast.pointB,
-                                     upSideLine.pointA, upSideLine.pointB);
-          rightLineIntersect = Physics::LineIntersect(
-              rayCast.pointA, rayCast.pointB, rightSideLine.pointA,
-              rightSideLine.pointB);
-          downLineIntersect =
-              Physics::LineIntersect(rayCast.pointA, rayCast.pointB,
-                                     downSideLine.pointA, downSideLine.pointB);
-          if (leftLineIntresect.intersect) {
-            npcNode->get<CFollowPlayer>().playerVisible = false;
-          } else if (upLineIntersect.intersect) {
-            npcNode->get<CFollowPlayer>().playerVisible = false;
-          } else if (rightLineIntersect.intersect) {
-            npcNode->get<CFollowPlayer>().playerVisible = false;
-          } else if (downLineIntersect.intersect) {
-            npcNode->get<CFollowPlayer>().playerVisible = false;
-          }
-        }
-      }
-    }
-  }
-}
-
-vec2 Scene_Zelda::getCell(vec2 position, int cellSize) {
-  int cellX = std::floor(position.x / cellSize);
-  int cellY = std::floor(position.y / cellSize);
-  return vec2(cellX, cellY);
 }
 
 void Scene_Zelda::sStatus() {
@@ -634,9 +321,9 @@ void Scene_Zelda::sStatus() {
     m_playerConfig.ATTACK_COOLDOWN -= 1.0f;
   }
 
-  if (m_player->get<CInput>().attack && m_playerConfig.ATTACK_COOLDOWN <= 0.0f) {
+  while (m_player->get<CInput>().attack && m_playerConfig.ATTACK_COOLDOWN <= 0.0f) {
     spawnBullet(m_player);
-    m_playerConfig.ATTACK_COOLDOWN = (m_playerConfig.ATTACK_SPEED > 0.0f)
+    m_playerConfig.ATTACK_COOLDOWN += (m_playerConfig.ATTACK_SPEED > 0.0f)
                                          ? (60.0f / m_playerConfig.ATTACK_SPEED)
                                          : 60.0f;
   }
@@ -652,67 +339,25 @@ void Scene_Zelda::sStatus() {
 }
 
 void Scene_Zelda::sCollision() {
-  vec2 &playerPosition = m_player->get<CTransform>().pos;
-  vec2 &playerPrevPosition = m_player->get<CTransform>().prevPos;
-
-  // Player & Bullet vs Tile collisions
-  for (auto &tileNode : m_entityManager.getEntities("Tile")) {
-    bool tileBlockMove = tileNode->get<CBoundingBox>().blockMove;
-    std::string animationName = tileNode->get<CAnimation>().animation.getName();
-
-    // Player vs Tile
-    vec2 overlap = m_worldPhysics.GetOverlap(m_player, tileNode);
-    vec2 overlapPrev = m_worldPhysics.GetPreviousOverlap(m_player, tileNode);
-    if (overlap.x > 0 && overlap.y > 0) {
-      if (animationName == "TileHeart") {
-        auto &playerHealth = m_player->get<CHealth>();
-        if (playerHealth.current < playerHealth.max) {
-          tileNode->destroy();
-          playerHealth.current = playerHealth.max;
-        }
-      } else if (animationName == "TileStair") {
-        for (auto &destNode : m_entityManager.getEntities("Tile")) {
-          if (destNode->get<CAnimation>().animation.getName() == "TileBlack") {
-            m_player->get<CTransform>().pos = destNode->get<CTransform>().pos;
-            break;
-          }
-        }
-      }
-
-      if (tileBlockMove) {
-        if (overlapPrev.x < overlap.x) {
-          playerPosition.x = playerPrevPosition.x;
-        }
-        if (overlapPrev.y < overlap.y) {
-          playerPosition.y = playerPrevPosition.y;
-        }
-      }
-    }
-
-    // Bullet vs Solid Wall Tile
-    if (tileBlockMove) {
-      for (auto &bulletNode : m_entityManager.getEntities("bullet")) {
-        vec2 bOverlap = m_worldPhysics.GetOverlap(bulletNode, tileNode);
-        if (bOverlap.x > 0 && bOverlap.y > 0) {
-          bulletNode->destroy();
-        }
-      }
-    }
-  }
-
   // NPC collision
   auto &playerInvinc = m_player->get<CInvincibility>().iframes;
+  if (playerInvinc > 0) --playerInvinc;
 
   for (auto &npcNode : m_entityManager.getEntities("NPC")) {
+    if (!npcNode->isActive()) continue;
     int &npcInvinc = npcNode->get<CInvincibility>().iframes;
 
     // Bullet vs. NPC
     for (auto &bulletNode : m_entityManager.getEntities("bullet")) {
+      if (!bulletNode->isActive()) continue;
       vec2 overlap = m_worldPhysics.GetOverlap(bulletNode, npcNode);
       if (overlap.x > 0 && overlap.y > 0) {
         if (npcInvinc == 0) {
           int finalDamage = m_playerConfig.DAMAGE;
-          float critChance = m_playerConfig.CRIT + (m_playerConfig.LUCK * 0.5f);
+          float critChance = m_playerConfig.CRIT * m_playerConfig.LUCK / 100.0f;
+          if (critChance > 1.0f) {
+            finalDamage *= 1 + critChance;
+		  }
           if (Random::chance(critChance)) {
             finalDamage *= 2;
           }
@@ -730,6 +375,7 @@ void Scene_Zelda::sCollision() {
       npcInvinc -= 1;
     }
     if (npcNode->get<CHealth>().current <= 0) {
+      if (npcNode->get<CEnemyAttack>().behavior == "Exploder") explode(npcNode);
       if (npcNode->has<CExperience>()) {
         gainXP(npcNode->get<CExperience>().xp);
       }
@@ -742,28 +388,46 @@ void Scene_Zelda::sCollision() {
     // NPC vs Player
     vec2 overlap = m_worldPhysics.GetOverlap(m_player, npcNode);
     if (overlap.x > 0 && overlap.y > 0) {
-      if (playerInvinc == 0 && m_player->get<CHealth>().current > 0) {
-        int rawDamage = npcNode->has<CDamage>() ? npcNode->get<CDamage>().damage : 1;
-        int damageTaken = std::max(1, rawDamage - m_playerConfig.ARMOR);
-        m_player->get<CHealth>().current =
-            std::max(0, m_player->get<CHealth>().current - damageTaken);
-        playerHitSound.play();
-        playerInvinc = 1;
+      if (playerInvinc == 0) {
+          damagePlayer(npcNode->get<CDamage>().damage);
+          auto& transform = m_player->get<CTransform>();
+          vec2 away = transform.pos - npcNode->get<CTransform>().pos;
+          if (away.length() == 0) away = {1,0};
+          transform.pos = navigation(m_player->get<CBoundingBox>().halfSize).slide(
+              transform.pos, away * (48.f / away.length()));
+          syncHitbox(m_player);
       }
+      if (npcNode->get<CEnemyAttack>().behavior == "Exploder") {
+          explode(npcNode);
+          destroyAnimationCreate(npcNode->get<CTransform>().pos);
+          npcNode->destroy();
+      }
+      if (m_gameOver) return;
     }
   }
+  for (auto& shot : m_entityManager.getEntities("enemyBullet")) {
+      if (!shot->isActive()) continue;
+      auto overlap = m_worldPhysics.GetOverlap(shot, m_player);
+      if (overlap.x > 0 && overlap.y > 0) {
+          shot->destroy();
+          if (playerInvinc == 0) damagePlayer(shot->get<CDamage>().damage);
+          if (m_gameOver) return;
+      }
+  }
+}
 
-  // Tick Player invincibility & check death once per frame
-  if (playerInvinc > 0) {
-    if (m_player->get<CHealth>().current <= 0) {
-      playerDieSound.play();
-      playerInvinc = 0;
-      m_player->get<CHealth>().current = m_playerConfig.HEALTH;
-      m_player->get<CTransform>().pos = vec2(m_playerConfig.X, m_playerConfig.Y);
+void Scene_Zelda::damagePlayer(int damage) {
+    auto& health = m_player->get<CHealth>();
+    health.current = std::max(0, health.current - std::max(1, damage - m_playerConfig.ARMOR));
+    m_player->get<CInvincibility>().iframes = 18;
+    if (health.current == 0) {
+        m_gameOver = true;
+        m_gameMusic.stop();
+        playerDieSound.play();
+        m_deathMenu.resetSelection();
     } else {
-      playerInvinc -= 1;
+        playerHitSound.play();
     }
-  }
 }
 
 void Scene_Zelda::destroyAnimationCreate(vec2 position) {
@@ -774,11 +438,6 @@ void Scene_Zelda::destroyAnimationCreate(vec2 position) {
 }
 
 void Scene_Zelda::sAnimation() {
-  // TODO:
-  // Implement player facing direction animation
-  // Implement sword animation based on player facing
-  // The sword should move if the player changes direction mid swing
-  // Implement destruction of entities with non-repeating finished animations
   auto &playerAnimation = m_player->get<CAnimation>().animation;
   playerAnimation.update(m_animationIsFlipped);
   if (!m_isMoving) {
@@ -846,48 +505,23 @@ void Scene_Zelda::sCamera() {
   m_game->window().setView(view);
 }
 
-std::string Scene_Zelda::playerMovingToRoomDirection() {
-  vec2 playerPosition = m_player->get<CTransform>().pos;
-  auto windowSize = m_game->window().getSize();
-  sf::View view = m_game->window().getView();
-  sf::Vector2f viewCenter = view.getCenter();
-  sf::Vector2f size = view.getSize();
-  // viewPosition is top left coordinates of view port
-  vec2 viewPosition =
-      vec2((viewCenter.x - size.x / 2.f), (viewCenter.y - size.y / 2.f));
-  if (playerPosition.x > viewPosition.x + windowSize.x) {
-    // Player moving to right room
-    return "RIGHT";
-  } else if (playerPosition.x < viewPosition.x) {
-    // Player moving to left room
-    return "LEFT";
-  } else if (playerPosition.y > viewPosition.y + windowSize.y) {
-    // Player moving down room
-    return "DOWN";
-  } else if (playerPosition.y < viewPosition.y) {
-    // Player moving up room
-    return "UP";
-  } else {
-    // Player in range of room
-    return "IN_ROOM";
-  }
+void Scene_Zelda::updateBoundary() {
+    const auto viewSize = m_game->window().getView().getSize();
+    // Extend the map by half a view for each playable edge.
+    m_boundary.setPosition(-viewSize.x / 2, -viewSize.y / 2);
+    m_boundary.setSize({m_gameConfig.size.x + viewSize.x, m_gameConfig.size.y + viewSize.y});
+    m_boundary.setFillColor(sf::Color(64, 42, 37));
 }
-
-void Scene_Zelda::onEnd() {
-  // TODO
-  // When the scene ends, change back to the MENU scene
-  // Stop the music
-  // Play the menu music
-  // Use m_game->changeScene(correct params);
-  m_game->changeScene("MENU", std::make_shared<Scene_Menu>(m_game));
-}
-
-// void Scene_Zelda::setPaused(bool pause) {
-//     m_paused = pause;
-// }
 
 void Scene_Zelda::sRender() {
-  m_game->window().clear(sf::Color(255, 192, 122));
+    if (!isReady()) return;
+    auto& window = m_game->window();
+    const auto worldView = window.getView();
+    window.clear(sf::Color(50,44,45));
+    window.draw(m_boundary);
+    sf::RectangleShape floor({m_gameConfig.size.x,m_gameConfig.size.y});
+    floor.setFillColor(sf::Color(53, 101, 77));
+    window.draw(floor);
   sf::RectangleShape tick({1.0f, 6.0f});
   tick.setFillColor(sf::Color::Black);
 
@@ -980,46 +614,12 @@ void Scene_Zelda::sRender() {
     }
   }
 
-  // draw the grid so that can easily debug
-  if (m_drawGrid) {
-    float leftX = m_game->window().getView().getCenter().x - width() / 2.0;
-    float rightX = leftX + width() + m_gridSize.x;
-    float nextGridX = leftX - ((int)leftX % (int)m_gridSize.x);
-    float topY = m_game->window().getView().getCenter().y - height() / 2.0;
-    float bottomY = topY + height() + m_gridSize.y;
-    float nextGridY = topY - ((int)topY % (int)m_gridSize.x);
-
-    // draw room coordinate
-    auto p = player();
-    if (p) {
-      vec2 r = getRoomXY(p->get<CTransform>().pos);
-      m_gridText.setString("room \n" + std::to_string((int)r.x) + " " +
-                           std::to_string((int)r.y));
-      m_gridText.setPosition(leftX + m_gridSize.x + 3, topY + m_gridSize.y / 2);
-      m_game->window().draw(m_gridText);
-    }
-
-    for (float x = nextGridX; x < rightX; x += m_gridSize.x) {
-      drawLine(vec2(x, topY), vec2(x, bottomY));
-    }
-
-    for (float y = nextGridY; y < bottomY; y += m_gridSize.y) {
-      drawLine(vec2(leftX, y), vec2(rightX, y));
-
-      for (float x = nextGridX; x < rightX; x += m_gridSize.x) {
-        int w = width();
-        int h = height();
-        std::string xCell =
-            std::to_string(((((int)x % w) + w) % w) / (int)m_gridSize.x);
-        std::string yCell =
-            std::to_string(((((int)y % h) + h) % h) / (int)m_gridSize.y);
-        m_gridText.setString("(" + xCell + "," + yCell + ")");
-        m_gridText.setPosition(x + 3, y + 2);
-        m_game->window().draw(m_gridText);
-      }
-    }
-  }
-
+    const auto view = window.getDefaultView();
+    window.setView(view);
+    drawStats();
+    if (m_gameOver) drawDeathMenu();
+    else if (m_pendingOffers && !m_paused) drawUpgradeMenu();
+    window.setView(worldView);
   if (m_paused) {
       sf::View view = m_game->window().getView();
       sf::View uiView = m_game->window().getDefaultView();
@@ -1035,7 +635,7 @@ void Scene_Zelda::sRender() {
       m_game->window().draw(overlay);
 
       // Centered "PAUSED" label
-      sf::Text pauseText("PAUSED", m_game->assets().getFont("Mario"), 48);
+      sf::Text pauseText("PAUSED", m_game->assets().getFont("determination"), 48);
       pauseText.setFillColor(sf::Color::White);
       sf::FloatRect textBounds = pauseText.getLocalBounds();
       pauseText.setOrigin(textBounds.left + textBounds.width / 2.0f,
@@ -1056,9 +656,6 @@ std::shared_ptr<Entity> Scene_Zelda::player() {
   return nullptr;
 }
 
-void Scene_Zelda::changePlayerStateTo(const std::string &state,
-                                      const vec2 &facing) {}
-
 vec2 Scene_Zelda::windowToWorld(const vec2 &pos) {
   auto view = m_game->window().getView();
   float wx = view.getCenter().x - width() / 2.0f;
@@ -1066,46 +663,72 @@ vec2 Scene_Zelda::windowToWorld(const vec2 &pos) {
   return {pos.x + wx, pos.y + wy};
 }
 
-vec2 Scene_Zelda::getRoomXY(const vec2 &pos) {
-  auto winSize = m_game->window().getSize();
-  int roomX = static_cast<int>(pos.x) / static_cast<int>(winSize.x);
-  int roomY = static_cast<int>(pos.y) / static_cast<int>(winSize.y);
-  if (pos.x < 0)
-    roomX--;
-  if (pos.y < 0)
-    roomY--;
-  return {(float)roomX, (float)roomY};
+void Scene_Zelda::onEnd() {
+  m_gameMusic.stop();
+  m_game->changeScene("MENU", std::make_shared<Scene_Menu>(m_game));
 }
 
-vec2 Scene_Zelda::gridToMidPixel(float gridX, float gridY,
-                                 std::shared_ptr<Entity> entity) {
-  // This function takes in a grid (x,y) position and an Entity
-  //       Return a Vec2 indicating where the CENTER position of the Entity
-  //       should be You must use the Entity's Animation size to position it
-  //       correctly The size of the grid width and height is stored in
-  //       m_gridSize.x and m_gridSize.y The bottom-left corner of the
-  //       Animation should aligh with the bottom left of the grid cell
-  sf::Vector2 windowSize = m_game->window().getSize();
-  float positionByGridX = m_gridSize.x * gridX;
-  float positionByGridY = m_gridSize.y * gridY;
-  vec2 spriteSize = entity->get<CAnimation>().animation.getSize();
-  vec2 result = vec2((positionByGridX + spriteSize.x / 2),
-                     (positionByGridY + spriteSize.y / 2));
-  return result;
+int Scene_Zelda::playerLevel() const { return isReady() ? m_player->get<CExperience>().level : 0; }
+
+void Scene_Zelda::updateObstacles() {
+    std::vector<ObstacleBounds> obstacles;
+    for (const auto& entity : m_entityManager.getEntities()) {
+        if (entity == m_player || entity->tag() == "NPC" || !entity->isActive() ||
+            !entity->has<CBoundingBox>() || !entity->has<CTransform>()) continue;
+        const auto& box = entity->get<CBoundingBox>();
+        if (!box.blockMove || box.size.x <= 0 || box.size.y <= 0) continue;
+        const auto& pos = entity->get<CTransform>().pos;
+        obstacles.push_back({pos.x - box.halfSize.x, pos.y - box.halfSize.y,
+                             pos.x + box.halfSize.x, pos.y + box.halfSize.y});
+    }
+    if (obstacles == m_obstacles) return;
+    m_obstacles = obstacles;
+    m_navigationMaps.clear();
+    for (auto& npc : m_entityManager.getEntities("NPC")) {
+        npc->get<CFollowPlayer>().playerPath.clear();
+    }
 }
 
-vec2 Scene_Zelda::worldPositionRoom(vec2 roomCoordinates) {
-  sf::Vector2 windowSize = m_game->window().getSize();
-  return vec2(roomCoordinates.x * windowSize.x,
-              roomCoordinates.y * windowSize.y);
+GameNavigation& Scene_Zelda::navigation(vec2 halfSize) {
+    for (auto& map : m_navigationMaps) {
+        if (map.m_halfSize == halfSize) return map;
+    }
+    m_navigationMaps.emplace_back(m_gameConfig.size, halfSize, m_obstacles);
+    return m_navigationMaps.back();
 }
 
-void Scene_Zelda::initPauseMenu() {
-    const sf::Font& font = m_game->assets().getFont("Mario");
-    float centerX = static_cast<float>(m_game->window().getSize().x) / 2.0f;
-    float centerY = static_cast<float>(m_game->window().getSize().y) / 2.0f;
+bool Scene_Zelda::tryBuyEnemy(const std::string& id, vec2 center) {
+    if (!isReady() || m_gameOver || m_paused || m_pendingOffers > 0) return false;
+    const EnemyType* enemy = nullptr;
+    for (const EnemyType& entry : m_gameConfig.enemies) {
+        if (entry.id == id) {
+            enemy = &entry;
+            break;
+        }
+    }
+    if (enemy == nullptr || m_directorCredits < enemy->cost) return false;
 
-    m_pauseMenu.set(font, 26, { 300.0f, 56.0f }, { centerX, centerY + 48.0f },76.0f);
-    m_pauseMenu.addButton("CONTINUE", [this]() { setPaused(false); });
-    m_pauseMenu.addButton("QUIT", [this]() { onEnd(); });
+    const auto& animation = m_game->assets().getAnimation(enemy->animation);
+    const vec2 size = animation.getSize();
+    if (size.x > m_gameConfig.size.x || size.y > m_gameConfig.size.y) return false;
+
+    const vec2 half = size * 0.5f;
+    if (!navigation(half).canStand(center)) return false;
+
+    const vec2 apart = center - m_player->get<CTransform>().pos;
+    const vec2 clearance = half + m_player->get<CBoundingBox>().halfSize;
+    if (std::abs(apart.x) < clearance.x && std::abs(apart.y) < clearance.y) return false;
+
+    auto npcNode = m_entityManager.addEntity("NPC");
+    setPosition(npcNode, center);
+    setHitbox(npcNode, size, false);
+    npcNode->add<CAnimation>(animation, true);
+    npcNode->add<CHealth>(enemy->hp, enemy->hp);
+    npcNode->add<CInvincibility>(0);
+    npcNode->add<CDamage>(enemy->damage);
+    npcNode->add<CExperience>(enemy->xp);
+    npcNode->add<CEnemyAttack>(enemy->behavior, enemy->shotInterval);
+    npcNode->add<CFollowPlayer>(center, enemy->speed);
+    m_directorCredits -= enemy->cost;
+    return true;
 }
