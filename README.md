@@ -29,4 +29,4 @@ Jackpot Survivors has a host of enemies jealous of your good luck! Get to know t
 
 # Installation Insturctions (Windows)
 
-Execute the notZelda.exe in the release and let's go gambling!
+Execute the 'notZelda.exe' executable after downloading and extracting the 'Jackpot-Survivors-Windows-x64.zip' from the Releases and let's go gambling!
