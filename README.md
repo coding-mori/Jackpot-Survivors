@@ -11,7 +11,7 @@ Original project files: https://github.com/shuforov/notZelda
 
 ![alt text](jackpot.gif)
 
-Every level restores 1 HP up and gives you three upgrades to choose from. Hit a Jackpot to win **BIG**. Good luck beckons more luck. Other than Jackpots, 
+Every level restores 1 HP up and gives you three upgrades to choose from. Hit a Jackpot to win **BIG**. Good luck beckons more luck. Other than Jackpots, there are still ways to stay in the game!
 
 ![alt text](rarities.gif)
 
@@ -19,13 +19,13 @@ Every level restores 1 HP up and gives you three upgrades to choose from. Hit a 
 
 ![alt text](3ofakind.gif)
 
-Roll three cards for the same stat and you collect all three bonuses automatically, even across different rarities.
+Roll three cards for the same stat and you collect all three bonuses automatically, even across different rarities!
 
 ## Meet the Enemies
 
 ![alt text](enemies.gif)
 
-Jackpot Survivors has a host of enemies jealous of your good luck! Get to know them intimately, keep your friends close but your enemies closer.
+Keep your friends close but your enemies closer. Get to intimately know Jackpot Survivors' host of enemies, they're all jealous of your good luck!
 
 # Installation Insturctions (Windows)
 
